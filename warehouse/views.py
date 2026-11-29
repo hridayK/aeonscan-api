@@ -1,3 +1,6 @@
-from django.shortcuts import render
+from django.http import JsonResponse
 
-# Create your views here.
+
+def health(request):
+    """Return 200 for readiness checks. No authentication is required."""
+    return JsonResponse({"status": "ok"})
