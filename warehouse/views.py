@@ -1,6 +1,6 @@
-from django.http import JsonResponse
+from django.http import HttpRequest, JsonResponse
 
 
-def health(request):
+def health(request:HttpRequest)->JsonResponse:
     """Return 200 for readiness checks. No authentication is required."""
     return JsonResponse({"status": "ok"})

@@ -18,7 +18,7 @@ class User(AbstractUser):
         default=Role.TECHNICIAN,
     )
 
-    def __str__(self):
+    def __str__(self)->str:
         return f"{self.username} ({self.role})"
 
 
@@ -47,11 +47,11 @@ class Location(models.Model):
         ordering = ["row", "col"]
 
     @property
-    def is_occupied(self):
+    def is_occupied(self)->bool:
         """True if a pallet is currently stored here."""
         return hasattr(self, "pallet")
 
-    def __str__(self):
+    def __str__(self)->str:
         return self.grid_id
 
 
@@ -76,7 +76,7 @@ class Pallet(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
-    def __str__(self):
+    def __str__(self)->str:
         return f"Pallet {self.pallet_number} @ {self.location.grid_id}"
 
 
@@ -100,7 +100,7 @@ class Shuttle(models.Model):
     )
     updated_at = models.DateTimeField(auto_now=True)
 
-    def __str__(self):
+    def __str__(self)->str:
         return f"Shuttle {self.id} - {self.status} ({self.battery_percentage}%)"
 
 
@@ -126,7 +126,7 @@ class PalletEvent(models.Model):
     class Meta:
         ordering = ["-timestamp"]
 
-    def __str__(self):
+    def __str__(self)->str:
         return f"{self.action} {self.pallet_number} @ {self.location_grid_id}"
 
 
@@ -141,5 +141,5 @@ class OccupancyHistory(models.Model):
         verbose_name_plural = "Occupancy history"
         ordering = ["-date"]
 
-    def __str__(self):
+    def __str__(self)->str:
         return f"{self.date}: {self.occupied_count} occupied / {self.free_count} free"
