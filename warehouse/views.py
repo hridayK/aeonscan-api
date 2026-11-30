@@ -1,7 +1,9 @@
 from datetime import date, timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
@@ -27,6 +29,7 @@ from warehouse.permissions import IsAdmin, IsAdminOrAuditor, IsAdminOrTechnician
 from warehouse.reservations import (
     ReservationConflict,
     clear as clear_reservation,
+    grid_lock,
     held_by_other,
     release as release_reservation,
     reserve as reserve_location,
@@ -198,51 +201,60 @@ class LoadPalletView(APIView):
         data = serializer.validated_data
         destination:str = data["destination_grid_id"]
 
-        conflict = held_by_other(destination, request.user.id)
-        if conflict:
-            return _conflict_response(conflict)
+        with grid_lock(destination):
+            conflict = held_by_other(destination, request.user.id)
+            if conflict:
+                return _conflict_response(conflict)
 
-        try:
-            with transaction.atomic():
-                location = (
-                    Location.objects.select_for_update()
-                    .filter(grid_id=destination, is_transfer_point=False)
-                    .first()
-                )
-                if location is None:
-                    return Response(
-                        {"detail": "Invalid destination."},
-                        status=status.HTTP_400_BAD_REQUEST,
+            try:
+                with transaction.atomic():
+                    location = (
+                        Location.objects.select_for_update()
+                        .filter(grid_id=destination, is_transfer_point=False)
+                        .first()
                     )
-                if hasattr(location, "pallet"):
-                    return Response(
-                        {"detail": "Location is already occupied."},
-                        status=status.HTTP_409_CONFLICT,
+                    if location is None:
+                        return Response(
+                            {"detail": "Invalid destination."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    if hasattr(location, "pallet"):
+                        return Response(
+                            {"detail": "Location is already occupied."},
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    provided:str = (data.get("pallet_number") or "").strip()
+                    pallet_number:str = (
+                        provided if provided else generate_pallet_number()
                     )
-                provided:str = (data.get("pallet_number") or "").strip()
-                pallet_number:str = provided if provided else generate_pallet_number()
-                pallet = Pallet.objects.create(
-                    pallet_number=pallet_number,
-                    barcode=data["barcode"],
-                    item_name=data["item_name"],
-                    quantity=data["quantity"],
-                    location=location,
-                    loaded_by=request.user,
+                    pallet = Pallet.objects.create(
+                        pallet_number=pallet_number,
+                        barcode=data["barcode"],
+                        item_name=data["item_name"],
+                        quantity=data["quantity"],
+                        location=location,
+                        loaded_by=request.user,
+                    )
+                    PalletEvent.objects.create(
+                        action=PalletEvent.Action.LOADED,
+                        pallet_number=pallet.pallet_number,
+                        location_grid_id=location.grid_id,
+                        performed_by=request.user,
+                    )
+                    update_today_history()
+            except IntegrityError:
+                return Response(
+                    {"detail": "Location was taken by another user."},
+                    status=status.HTTP_409_CONFLICT,
                 )
-                PalletEvent.objects.create(
-                    action=PalletEvent.Action.LOADED,
-                    pallet_number=pallet.pallet_number,
-                    location_grid_id=location.grid_id,
-                    performed_by=request.user,
+            except OperationalError:
+                # SQLite uses coarse write locks; a concurrent writer can win.
+                return Response(
+                    {"detail": "Warehouse is busy, please retry."},
+                    status=status.HTTP_409_CONFLICT,
                 )
-                update_today_history()
-        except IntegrityError:
-            return Response(
-                {"detail": "Location was taken by another user."},
-                status=status.HTTP_409_CONFLICT,
-            )
 
-        clear_reservation(destination)  # successful load consumes the lease
+            clear_reservation(destination)  # successful load consumes the lease
         return Response(PalletSerializer(pallet).data, status=status.HTTP_201_CREATED)
 
 
@@ -256,38 +268,45 @@ class UnloadPalletView(APIView):
         serializer.is_valid(raise_exception=True)
         grid_id:str = serializer.validated_data["location_grid_id"]
 
-        conflict = held_by_other(grid_id, request.user.id)
-        if conflict:
-            return _conflict_response(conflict)
+        with grid_lock(grid_id):
+            conflict = held_by_other(grid_id, request.user.id)
+            if conflict:
+                return _conflict_response(conflict)
 
-        with transaction.atomic():
-            location = (
-                Location.objects.select_for_update()
-                .filter(grid_id=grid_id, is_transfer_point=False)
-                .first()
-            )
-            if location is None:
+            try:
+                with transaction.atomic():
+                    location = (
+                        Location.objects.select_for_update()
+                        .filter(grid_id=grid_id, is_transfer_point=False)
+                        .first()
+                    )
+                    if location is None:
+                        return Response(
+                            {"detail": "Invalid location."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    pallet = Pallet.objects.filter(location=location).first()
+                    if pallet is None:
+                        return Response(
+                            {"detail": "Location is already empty."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    pallet_number:str = pallet.pallet_number
+                    pallet.delete()
+                    PalletEvent.objects.create(
+                        action=PalletEvent.Action.UNLOADED,
+                        pallet_number=pallet_number,
+                        location_grid_id=grid_id,
+                        performed_by=request.user,
+                    )
+                    update_today_history()
+            except OperationalError:
                 return Response(
-                    {"detail": "Invalid location."},
-                    status=status.HTTP_400_BAD_REQUEST,
+                    {"detail": "Warehouse is busy, please retry."},
+                    status=status.HTTP_409_CONFLICT,
                 )
-            pallet = Pallet.objects.filter(location=location).first()
-            if pallet is None:
-                return Response(
-                    {"detail": "Location is already empty."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            pallet_number:str = pallet.pallet_number
-            pallet.delete()
-            PalletEvent.objects.create(
-                action=PalletEvent.Action.UNLOADED,
-                pallet_number=pallet_number,
-                location_grid_id=grid_id,
-                performed_by=request.user,
-            )
-            update_today_history()
 
-        clear_reservation(grid_id)  # successful unload consumes the lease
+            clear_reservation(grid_id)  # successful unload consumes the lease
         return Response({"detail": "Pallet unloaded."}, status=status.HTTP_200_OK)
 
 

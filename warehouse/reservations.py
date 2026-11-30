@@ -8,6 +8,8 @@ share reservations across workers without changing any calling code.
 
 import math
 import os
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -20,6 +22,21 @@ from warehouse.models import User
 RESERVATION_TTL_SECONDS = int(os.environ.get("WAREHOUSE_RESERVATION_TTL", "60"))
 
 _CACHE_KEY_PREFIX = "warehouse:reservation:"
+
+# Per-cell locks make check-then-act sequences atomic within this process.
+_Locks = dict[str, threading.RLock]
+_grid_locks: _Locks = {}
+_grid_locks_guard = threading.Lock()
+
+
+@contextmanager
+def grid_lock(grid_id: str):
+    """Serialize reservation checks and DB operations for one grid cell."""
+    key = _key(grid_id)
+    with _grid_locks_guard:
+        lock = _grid_locks.setdefault(key, threading.RLock())
+    with lock:
+        yield
 
 
 @dataclass(frozen=True)
@@ -66,27 +83,29 @@ def reserve(
     grid_id: str, user: User, ttl: int = RESERVATION_TTL_SECONDS
 ) -> Reservation:
     """Acquire or refresh a reservation. Raises if another user holds it."""
-    key, value = _key(grid_id), _make_value(user, ttl)
+    with grid_lock(grid_id):
+        key, value = _key(grid_id), _make_value(user, ttl)
 
-    # add() is atomic in both LocMemCache and Redis, so two users racing for
-    # the same cell cannot both "win" the reservation.
-    if cache.add(key, value, ttl):
-        return _to_reservation(value)
+        # add() is atomic in both LocMemCache and Redis, so two users racing
+        # for the same cell cannot both "win" the reservation.
+        if cache.add(key, value, ttl):
+            return _to_reservation(value)
 
-    current = cache.get(key)
-    if current is None:  # expired in the tiny gap between add() and get()
-        cache.set(key, value, ttl)
-        return _to_reservation(value)
-    if current["user_id"] == user.id:
-        cache.set(key, value, ttl)  # same user: extend the lease
-        return _to_reservation(value)
-    raise ReservationConflict(_to_reservation(current))
+        current = cache.get(key)
+        if current is None:  # expired in the tiny gap between add() and get()
+            cache.set(key, value, ttl)
+            return _to_reservation(value)
+        if current["user_id"] == user.id:
+            cache.set(key, value, ttl)  # same user: extend the lease
+            return _to_reservation(value)
+        raise ReservationConflict(_to_reservation(current))
 
 
 def get(grid_id: str) -> Reservation | None:
     """Return the active reservation for a grid cell, if any."""
-    value = cache.get(_key(grid_id))
-    return _to_reservation(value) if value else None
+    with grid_lock(grid_id):
+        value = cache.get(_key(grid_id))
+        return _to_reservation(value) if value else None
 
 
 def held_by_other(grid_id: str, user_id: int) -> Reservation | None:
@@ -99,16 +118,18 @@ def held_by_other(grid_id: str, user_id: int) -> Reservation | None:
 
 def release(grid_id: str, user_id: int) -> bool:
     """Release a reservation, but only if it belongs to ``user_id``."""
-    reservation = get(grid_id)
-    if reservation and reservation.user_id == user_id:
-        cache.delete(_key(grid_id))
-        return True
-    return False
+    with grid_lock(grid_id):
+        reservation = get(grid_id)
+        if reservation and reservation.user_id == user_id:
+            cache.delete(_key(grid_id))
+            return True
+        return False
 
 
 def clear(grid_id: str) -> None:
     """Unconditionally drop a reservation (used after a successful operation)."""
-    cache.delete(_key(grid_id))
+    with grid_lock(grid_id):
+        cache.delete(_key(grid_id))
 
 
 def clear_all() -> None:
