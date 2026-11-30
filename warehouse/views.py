@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest, JsonResponse
@@ -9,10 +10,20 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from warehouse.models import Location, OccupancyHistory, Pallet, PalletEvent, Shuttle
 from warehouse.permissions import IsAdminOrAuditor, IsAdminOrTechnician
+from warehouse.reservations import (
+    ReservationConflict,
+    clear as clear_reservation,
+    held_by_other,
+    release as release_reservation,
+    reserve as reserve_location,
+)
 from warehouse.serializers import (
     CustomTokenObtainPairSerializer,
     LoadPalletSerializer,
@@ -25,15 +36,87 @@ from warehouse.serializers import (
 from warehouse.services import generate_pallet_number, update_today_history
 
 
+REFRESH_COOKIE_NAME:str = "refresh_token"
+AUTH_COOKIE_PATH:str = "/api/auth/"
+
+
+def _set_refresh_cookie(response:Response, token:str)->None:
+    """Attach the refresh token as an HttpOnly cookie to the response."""
+    response.set_cookie(
+        REFRESH_COOKIE_NAME,
+        token,
+        max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
+        httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+        path=AUTH_COOKIE_PATH,
+    )
+
+
 def health(request:HttpRequest)->JsonResponse:
     """Return 200 for readiness checks. No authentication is required."""
     return JsonResponse({"status": "ok"})
 
 
 class LoginView(TokenObtainPairView):
-    """Return access and refresh tokens for valid credentials."""
+    """Authenticate and issue an access token + an HttpOnly refresh cookie."""
 
     serializer_class = CustomTokenObtainPairSerializer
+
+    def post(self, request:Request, *args:object, **kwargs:object)->Response:
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        access:str = str(serializer.validated_data["access"])
+        refresh:str = str(serializer.validated_data["refresh"])
+        response = Response({"access": access})
+        _set_refresh_cookie(response, refresh)
+        return response
+
+
+class CookieTokenRefreshView(APIView):
+    """Exchange the HttpOnly refresh cookie for a new access token."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request:Request)->Response:
+        refresh_token:str|None = request.COOKIES.get(REFRESH_COOKIE_NAME)
+        if not refresh_token:
+            return Response(
+                {"detail": "Refresh token missing."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = TokenRefreshSerializer(data={"refresh": refresh_token})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except TokenError:
+            return Response(
+                {"detail": "Invalid or expired refresh token."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        data = serializer.validated_data
+        response = Response({"access": data["access"]})
+        if "refresh" in data:
+            _set_refresh_cookie(response, data["refresh"])
+        return response
+
+
+class LogoutView(APIView):
+    """Blacklist the refresh token and clear its cookie."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request:Request)->Response:
+        refresh_token:str|None = request.COOKIES.get(REFRESH_COOKIE_NAME)
+        if refresh_token:
+            try:
+                RefreshToken(refresh_token).blacklist()
+            except (TokenError, AttributeError):
+                pass
+        response = Response({"detail": "Logged out."})
+        response.delete_cookie(REFRESH_COOKIE_NAME, path=AUTH_COOKIE_PATH)
+        return response
 
 
 class LocationListView(generics.ListAPIView):
@@ -43,6 +126,56 @@ class LocationListView(generics.ListAPIView):
 
     def get_queryset(self)->QuerySet[Location]:
         return Location.objects.select_related("pallet").order_by("row", "col")
+
+
+def _storage_location(grid_id: str) -> Location | None:
+    """Look up a real storage cell (A1 is never a storage cell)."""
+    return Location.objects.filter(
+        grid_id=grid_id.strip().upper(), is_transfer_point=False
+    ).first()
+
+
+def _conflict_response(reservation:object)->Response:
+    """Build the 409 body shared by reserve/load/unload."""
+    return Response(
+        {
+            "detail": f"Location is reserved by {reservation.username}.",
+            "reserved_by": reservation.username,
+            "expires_in": reservation.seconds_left,
+        },
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+class ReserveLocationView(APIView):
+    """Hold a storage cell for up to a minute so nobody else can claim it."""
+
+    permission_classes = [IsAdminOrTechnician]
+
+    def post(self, request:Request, grid_id:str)->Response:
+        grid_id = grid_id.strip().upper()
+        if _storage_location(grid_id) is None:
+            return Response(
+                {"detail": "Invalid location."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            reservation = reserve_location(grid_id, request.user)
+        except ReservationConflict as exc:
+            return _conflict_response(exc.reservation)
+        return Response(
+            {"detail": "Location reserved.", "expires_in": reservation.seconds_left},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ReleaseLocationView(APIView):
+    """Release a reservation held by the caller (idempotent)."""
+
+    permission_classes = [IsAdminOrTechnician]
+
+    def post(self, request:Request, grid_id:str)->Response:
+        release_reservation(grid_id.strip().upper(), request.user.id)
+        return Response({"detail": "Reservation released."}, status=status.HTTP_200_OK)
 
 
 class LoadPalletView(APIView):
@@ -55,6 +188,10 @@ class LoadPalletView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         destination:str = data["destination_grid_id"]
+
+        conflict = held_by_other(destination, request.user.id)
+        if conflict:
+            return _conflict_response(conflict)
 
         try:
             with transaction.atomic():
@@ -96,6 +233,7 @@ class LoadPalletView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        clear_reservation(destination)  # successful load consumes the lease
         return Response(PalletSerializer(pallet).data, status=status.HTTP_201_CREATED)
 
 
@@ -108,6 +246,10 @@ class UnloadPalletView(APIView):
         serializer = UnloadPalletSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         grid_id:str = serializer.validated_data["location_grid_id"]
+
+        conflict = held_by_other(grid_id, request.user.id)
+        if conflict:
+            return _conflict_response(conflict)
 
         with transaction.atomic():
             location = (
@@ -136,6 +278,7 @@ class UnloadPalletView(APIView):
             )
             update_today_history()
 
+        clear_reservation(grid_id)  # successful unload consumes the lease
         return Response({"detail": "Pallet unloaded."}, status=status.HTTP_200_OK)
 
 
@@ -211,6 +354,9 @@ class PalletEventListView(generics.ListAPIView):
             if value.strip()
         ]
         search:str = (self.request.query_params.get("search") or "").strip()
+        user:str = (self.request.query_params.get("user") or "").strip()
+        date_from:str = (self.request.query_params.get("date_from") or "").strip()
+        date_to:str = (self.request.query_params.get("date_to") or "").strip()
 
         if action:
             queryset = queryset.filter(action=action)
@@ -221,5 +367,21 @@ class PalletEventListView(generics.ListAPIView):
                 Q(pallet_number__icontains=search)
                 | Q(performed_by__username__icontains=search)
             )
+        if user:
+            queryset = queryset.filter(performed_by__username__icontains=user)
+        if date_from:
+            try:
+                queryset = queryset.filter(
+                    timestamp__date__gte=date.fromisoformat(date_from)
+                )
+            except ValueError:
+                pass
+        if date_to:
+            try:
+                queryset = queryset.filter(
+                    timestamp__date__lte=date.fromisoformat(date_to)
+                )
+            except ValueError:
+                pass
 
         return queryset

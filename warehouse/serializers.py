@@ -1,8 +1,12 @@
+from datetime import timedelta
+
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from warehouse.models import Location, Pallet, PalletEvent, Shuttle, User
+from warehouse.reservations import get as get_reservation
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -12,6 +16,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     def get_token(cls, user:User)->RefreshToken:
         token = super().get_token(user)
         token["role"] = user.role
+        token["username"] = user.username
         return token
 
 
@@ -24,6 +29,8 @@ class PalletSerializer(serializers.ModelSerializer):
 class LocationSerializer(serializers.ModelSerializer):
     pallet = PalletSerializer(read_only=True, allow_null=True)
     is_occupied = serializers.SerializerMethodField()
+    reserved_by = serializers.SerializerMethodField()
+    reserved_until = serializers.SerializerMethodField()
 
     class Meta:
         model = Location
@@ -33,11 +40,25 @@ class LocationSerializer(serializers.ModelSerializer):
             "col",
             "is_transfer_point",
             "is_occupied",
+            "reserved_by",
+            "reserved_until",
             "pallet",
         ]
 
     def get_is_occupied(self, obj:Location)->bool:
         return obj.is_occupied
+
+    def get_reserved_by(self, obj:Location)->str|None:
+        reservation = get_reservation(obj.grid_id)
+        return reservation.username if reservation else None
+
+    def get_reserved_until(self, obj:Location)->str|None:
+        reservation = get_reservation(obj.grid_id)
+        if reservation is None:
+            return None
+        return (
+            timezone.now() + timedelta(seconds=reservation.seconds_left)
+        ).isoformat()
 
 
 class LoadPalletSerializer(serializers.Serializer):

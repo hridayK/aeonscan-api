@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     # Third-party
     'rest_framework',
     'corsheaders',
+    'rest_framework_simplejwt.token_blacklist',
     # Local
     'warehouse',
 ]
@@ -122,6 +123,9 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ] or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
+# Allow cookies to be sent cross-origin (the HttpOnly refresh cookie).
+CORS_ALLOW_CREDENTIALS = True
+
 # Django REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
@@ -132,11 +136,23 @@ REST_FRAMEWORK = {
     ),
 }
 
-# SimpleJWT — token lifetimes
+# SimpleJWT — token lifetimes and rotation
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
+    # Rotate the refresh token on each refresh and blacklist the old one,
+    # so a reused (replayed) refresh token is rejected.
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
 }
+
+# Refresh token cookie (OWASP / RFC 9700 SPA pattern). Secure defaults to on
+# when DEBUG is off; set AUTH_COOKIE_SAMESITE="None" for cross-site hosting.
+AUTH_COOKIE_SECURE = (
+    os.environ.get("AUTH_COOKIE_SECURE", str(not DEBUG)).lower()
+    in ("1", "true", "yes")
+)
+AUTH_COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "Lax")
 
 
 # Password validation

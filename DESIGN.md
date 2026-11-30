@@ -56,7 +56,9 @@ History:
 | --- | --- | --- | --- |
 | /api/auth/login/ | POST | Any | username, password -> access and refresh tokens |
 | /api/auth/refresh/ | POST | Any | refresh -> new access token |
-| /api/locations/ | GET | Any (auth) | 25 locations with nested pallet |
+| /api/locations/ | GET | Any (auth) | 25 locations with nested pallet and reservation state |
+| /api/locations/{grid_id}/reserve/ | POST | Tech/Admin | hold a storage cell for 60s -> 200, or 409 if held by another user |
+| /api/locations/{grid_id}/release/ | POST | Tech/Admin | release the caller's lease early -> 200 |
 | /api/pallets/load/ | POST | Tech/Admin | pallet_number, barcode, item_name, quantity, destination_grid_id -> 201 |
 | /api/pallets/unload/ | POST | Tech/Admin | location_grid_id -> 200 |
 | /api/shuttle/ | GET | Any (auth) | id, status, battery_percentage |
@@ -113,6 +115,14 @@ Ghost unload:
 
 - Use filter().first() inside a transaction.
 - If the pallet is gone, raise ValidationError("Location is already empty").
+
+Grid selection lease (in-memory):
+
+- POST /api/locations/{grid_id}/reserve/ holds a cell for WAREHOUSE_RESERVATION_TTL seconds (default 60).
+- Stored in Django's local-memory cache (single process); swapping CACHES to Redis needs no code changes.
+- Another user reserving, loading, or unloading that cell gets 409 until the lease expires or is released.
+- A successful load/unload by the holder consumes the lease; leases expire on their own.
+- GET /api/locations/ exposes reserved_by and reserved_until so the UI can show the state.
 
 Client sync:
 

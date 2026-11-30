@@ -55,6 +55,7 @@ Backend for the Warehouse Management System (WMS).
 | EVAL_ADMIN_USERNAME / EVAL_ADMIN_PASSWORD | Admin demo account |
 | EVAL_AUDITOR_USERNAME / EVAL_AUDITOR_PASSWORD | Auditor demo account |
 | EVAL_TECHNICIAN_USERNAME / EVAL_TECHNICIAN_PASSWORD | Technician demo account |
+| WAREHOUSE_RESERVATION_TTL | Grid reservation lifetime in seconds (default: 60) |
 
 Copy `.env.example` to `.env` for local testing. Use placeholder values only.
 
@@ -67,6 +68,25 @@ Copy `.env.example` to `.env` for local testing. Use placeholder values only.
 | demo_technician | Technician |
 
 The passwords are not stored in this repository.
+
+## Grid reservations (in-memory)
+
+To stop two technicians working on the same cell at once:
+
+| Endpoint | Role | Effect |
+| --- | --- | --- |
+| `POST /api/locations/{grid_id}/reserve/` | Admin / Technician | Hold a storage cell for 60 seconds (`WAREHOUSE_RESERVATION_TTL`). Same user re-reserving extends the lease; another user gets `409`. |
+| `POST /api/locations/{grid_id}/release/` | Admin / Technician | Release early (only the holder can release; idempotent). |
+
+`GET /api/locations/` includes `reserved_by` and `reserved_until` for each cell.
+A load/unload by another user while a lease is active returns `409`; a successful
+load/unload by the holder consumes the lease. Leases expire automatically even
+if the client disappears.
+
+Reservations use Django's default **local-memory cache**, so they live in the
+backend process only. This is sufficient for the single-process
+`runserver --noreload` setup used here. For multiple workers, point `CACHES` at
+Redis/Memcached — no application code changes needed.
 
 ## Health check
 
