@@ -49,9 +49,13 @@ def generate_pallet_number() -> str:
     max_alpha: str = ""
     max_num: int = 0
     for pallet_number in existing:
-        parts = pallet_number.split("-")
-        alpha: str = parts[0]
-        num: int = int(parts[1])
+        # Custom numbers may end with the same suffix but not follow the
+        # generated format â€” ignore those instead of crashing on int().
+        match = _GENERATED_NUMBER.fullmatch(pallet_number)
+        if match is None or match.group(3) != date_str:
+            continue
+        alpha: str = match.group(1)
+        num: int = int(match.group(2))
         if (len(alpha), alpha, num) > (len(max_alpha), max_alpha, max_num):
             max_alpha = alpha
             max_num = num

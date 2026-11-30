@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.utils import timezone
@@ -69,16 +70,21 @@ class LoadPalletSerializer(serializers.Serializer):
     destination_grid_id = serializers.CharField(max_length=2)
 
     def validate_pallet_number(self, value:str)->str:
+        value = value.strip()
         if value and Pallet.objects.filter(pallet_number=value).exists():
             raise serializers.ValidationError("A pallet with this number already exists.")
         return value
 
     def validate_barcode(self, value:str)->str:
+        value = value.strip()
         if Pallet.objects.filter(barcode=value).exists():
             raise serializers.ValidationError("A pallet with this barcode already exists.")
         return value
 
     def validate_destination_grid_id(self, value:str)->str:
+        value = value.strip().upper()
+        if not re.fullmatch(r"[A-E][1-5]", value):
+            raise serializers.ValidationError("Invalid grid id.")
         if value == "A1":
             raise serializers.ValidationError("A1 is the transfer point and cannot be a destination.")
         return value
@@ -86,6 +92,12 @@ class LoadPalletSerializer(serializers.Serializer):
 
 class UnloadPalletSerializer(serializers.Serializer):
     location_grid_id = serializers.CharField(max_length=2)
+
+    def validate_location_grid_id(self, value:str)->str:
+        value = value.strip().upper()
+        if not re.fullmatch(r"[A-E][1-5]", value):
+            raise serializers.ValidationError("Invalid grid id.")
+        return value
 
 
 class ShuttleSerializer(serializers.ModelSerializer):
