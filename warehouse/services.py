@@ -1,15 +1,25 @@
+import re
+
 from django.utils import timezone
 
-from warehouse.models import OccupancyHistory, Pallet
+from warehouse.models import Location, OccupancyHistory, Pallet
+
+_GENERATED_NUMBER = re.compile(r"^([A-Z]+)-(\d{4})-(\d{4}-\d{2}-\d{2})$")
+
+
+def _capacity() -> int:
+    """Number of storage cells (everything except the transfer point)."""
+    return Location.objects.filter(is_transfer_point=False).count()
 
 
 def update_today_history() -> None:
     """Set today's occupancy snapshot to match the live pallet count."""
     today = timezone.localdate()
     occupied: int = Pallet.objects.count()
+    capacity: int = _capacity()
     OccupancyHistory.objects.update_or_create(
         date=today,
-        defaults={"occupied_count": occupied, "free_count": 24 - occupied},
+        defaults={"occupied_count": occupied, "free_count": capacity - occupied},
     )
 
 

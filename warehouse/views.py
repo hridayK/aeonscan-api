@@ -332,7 +332,7 @@ class StatsView(APIView):
 
     def get(self, request:Request)->Response:
         occupied:int = Pallet.objects.count()
-        capacity:int = 24
+        capacity:int = Location.objects.filter(is_transfer_point=False).count()
         today:date = timezone.localdate()
 
         # Keep today's snapshot consistent with the live pallet count.
