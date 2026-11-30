@@ -15,8 +15,15 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from warehouse.models import Location, OccupancyHistory, Pallet, PalletEvent, Shuttle
-from warehouse.permissions import IsAdminOrAuditor, IsAdminOrTechnician
+from warehouse.models import (
+    Location,
+    OccupancyHistory,
+    Pallet,
+    PalletEvent,
+    Shuttle,
+    User,
+)
+from warehouse.permissions import IsAdmin, IsAdminOrAuditor, IsAdminOrTechnician
 from warehouse.reservations import (
     ReservationConflict,
     clear as clear_reservation,
@@ -32,6 +39,8 @@ from warehouse.serializers import (
     PalletSerializer,
     ShuttleSerializer,
     UnloadPalletSerializer,
+    UserCreateSerializer,
+    UserSerializer,
 )
 from warehouse.services import generate_pallet_number, update_today_history
 
@@ -385,3 +394,70 @@ class PalletEventListView(generics.ListAPIView):
                 pass
 
         return queryset
+
+
+class UserListView(APIView):
+    """List and create users (admin only)."""
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request:Request)->Response:
+        users = User.objects.order_by("username")
+        return Response(UserSerializer(users, many=True).data)
+
+    def post(self, request:Request)->Response:
+        serializer = UserCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = User.objects.create_user(
+            username=data["username"],
+            password=data["password"],
+            role=data["role"],
+        )
+        return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+
+
+class UserDetailView(APIView):
+    """Update a user's role or password (admin only)."""
+
+    permission_classes = [IsAdmin]
+
+    def patch(self, request:Request, pk:int)->Response:
+        user:User|None = User.objects.filter(pk=pk).first()
+        if user is None:
+            return Response(
+                {"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        role:str = (request.data.get("role") or "").strip()
+        password:str = (request.data.get("password") or "").strip()
+        if role:
+            if role not in User.Role.values:
+                return Response(
+                    {"detail": "Invalid role."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            user.role = role
+        if password:
+            user.set_password(password)
+        user.save()
+        return Response(UserSerializer(user).data)
+
+
+class UserDeactivateView(APIView):
+    """Deactivate or reactivate a user (admin only)."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request:Request, pk:int)->Response:
+        user:User|None = User.objects.filter(pk=pk).first()
+        if user is None:
+            return Response(
+                {"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        if user.id == request.user.id:
+            return Response(
+                {"detail": "You cannot deactivate your own account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.is_active = not user.is_active
+        user.save()
+        return Response(UserSerializer(user).data)

@@ -114,3 +114,26 @@ class PalletEventSerializer(serializers.ModelSerializer):
 
     def get_performed_by(self, obj:PalletEvent)->str|None:
         return obj.performed_by.username if obj.performed_by else None
+
+
+class UserSerializer(serializers.ModelSerializer):
+    """Expose a user for the admin management page."""
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "role", "is_active"]
+
+
+class UserCreateSerializer(serializers.Serializer):
+    """Validate the fields needed to create a new user."""
+
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(min_length=8, write_only=True)
+    role = serializers.ChoiceField(choices=User.Role.choices)
+
+    def validate_username(self, value:str)->str:
+        if User.objects.filter(username=value).exists():
+            raise serializers.ValidationError(
+                "A user with this username already exists."
+            )
+        return value

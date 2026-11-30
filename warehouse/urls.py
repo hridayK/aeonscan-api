@@ -12,6 +12,9 @@ from warehouse.views import (
     ShuttleStatusView,
     StatsView,
     UnloadPalletView,
+    UserDeactivateView,
+    UserDetailView,
+    UserListView,
 )
 
 urlpatterns = [
@@ -34,4 +37,11 @@ urlpatterns = [
     path("shuttle/", ShuttleStatusView.as_view(), name="shuttle"),
     path("stats/", StatsView.as_view(), name="stats"),
     path("events/", PalletEventListView.as_view(), name="events"),
+    path("users/", UserListView.as_view(), name="users"),
+    path("users/<int:pk>/", UserDetailView.as_view(), name="user-detail"),
+    path(
+        "users/<int:pk>/deactivate/",
+        UserDeactivateView.as_view(),
+        name="user-deactivate",
+    ),
 ]
