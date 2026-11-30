@@ -205,13 +205,17 @@ class PalletEventListView(generics.ListAPIView):
             PalletEvent.objects.select_related("performed_by").order_by("-timestamp")
         )
         action:str = (self.request.query_params.get("action") or "").strip().upper()
-        location:str = (self.request.query_params.get("location") or "").strip().upper()
+        locations:list[str] = [
+            value.strip().upper()
+            for value in self.request.query_params.getlist("location")
+            if value.strip()
+        ]
         search:str = (self.request.query_params.get("search") or "").strip()
 
         if action:
             queryset = queryset.filter(action=action)
-        if location:
-            queryset = queryset.filter(location_grid_id=location)
+        if locations:
+            queryset = queryset.filter(location_grid_id__in=locations)
         if search:
             queryset = queryset.filter(
                 Q(pallet_number__icontains=search)
