@@ -2,7 +2,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from warehouse.models import Location, Pallet, User
+from warehouse.models import Location, Pallet, Shuttle, User
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -65,3 +65,11 @@ class LoadPalletSerializer(serializers.Serializer):
 
 class UnloadPalletSerializer(serializers.Serializer):
     location_grid_id = serializers.CharField(max_length=2)
+
+
+class ShuttleSerializer(serializers.ModelSerializer):
+    """Expose the singleton shuttle's identifier, status, and battery level."""
+
+    class Meta:
+        model = Shuttle
+        fields = ["id", "status", "battery_percentage"]

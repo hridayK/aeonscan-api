@@ -1,19 +1,24 @@
+from datetime import date, timedelta
+
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
+from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from warehouse.models import Location, Pallet, PalletEvent
-from warehouse.permissions import IsAdminOrTechnician
+from warehouse.models import Location, OccupancyHistory, Pallet, PalletEvent, Shuttle
+from warehouse.permissions import IsAdminOrAuditor, IsAdminOrTechnician
 from warehouse.serializers import (
     CustomTokenObtainPairSerializer,
     LoadPalletSerializer,
     LocationSerializer,
     PalletSerializer,
+    ShuttleSerializer,
     UnloadPalletSerializer,
 )
 from warehouse.services import generate_pallet_number, update_today_history
@@ -131,3 +136,58 @@ class UnloadPalletView(APIView):
             update_today_history()
 
         return Response({"detail": "Pallet unloaded."}, status=status.HTTP_200_OK)
+
+
+class ShuttleStatusView(APIView):
+    """Return the single shuttle's identifier, status, and battery level."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request:Request)->Response:
+        shuttle:Shuttle|None = Shuttle.objects.first()
+        if shuttle is None:
+            return Response(
+                {"detail": "No shuttle is configured."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(ShuttleSerializer(shuttle).data)
+
+
+class StatsView(APIView):
+    """Return current occupancy and the 7-day history for the dashboard."""
+
+    permission_classes = [IsAdminOrAuditor]
+
+    def get(self, request:Request)->Response:
+        occupied:int = Pallet.objects.count()
+        capacity:int = 24
+        today:date = timezone.localdate()
+
+        # Keep today's snapshot consistent with the live pallet count.
+        update_today_history()
+
+        rows:dict[date, OccupancyHistory] = {
+            row.date: row
+            for row in OccupancyHistory.objects.filter(date__gte=today - timedelta(days=6))
+        }
+        history:list[dict[str, str|int]] = []
+        for offset in range(6, -1, -1):
+            day:date = today - timedelta(days=offset)
+            row:OccupancyHistory|None = rows.get(day)
+            count:int = row.occupied_count if row is not None else 0
+            history.append(
+                {
+                    "date": day.isoformat(),
+                    "occupied_count": count,
+                    "free_count": capacity - count,
+                }
+            )
+
+        return Response(
+            {
+                "current_occupied": occupied,
+                "current_free": capacity - occupied,
+                "capacity": capacity,
+                "history": history,
+            }
+        )
