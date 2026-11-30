@@ -131,6 +131,21 @@ class LogoutView(APIView):
         return response
 
 
+class UserAccessView(APIView):
+    """Return the current user's live identity, role and active state."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request:Request)->Response:
+        user = request.user
+        return Response({
+            "user_id": user.pk,
+            "username": user.username,
+            "role": user.role,
+            "is_active": user.is_active,
+        })
+
+
 class LocationListView(generics.ListAPIView):
     """Return all 25 locations with nested pallet details."""
 

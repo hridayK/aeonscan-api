@@ -6,6 +6,7 @@ from warehouse.views import (
     LocationListView,
     LoginView,
     LogoutView,
+    UserAccessView,
     PalletEventListView,
     ReleaseLocationView,
     ReserveLocationView,
@@ -21,6 +22,7 @@ urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="login"),
     path("auth/refresh/", CookieTokenRefreshView.as_view(), name="refresh"),
     path("auth/logout/", LogoutView.as_view(), name="logout"),
+    path("auth/access/", UserAccessView.as_view(), name="user-access"),
     path(
         "locations/<str:grid_id>/reserve/",
         ReserveLocationView.as_view(),
