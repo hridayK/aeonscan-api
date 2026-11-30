@@ -13,15 +13,16 @@ from warehouse.models import (
     Shuttle,
     User,
 )
+from warehouse.services import generate_pallet_number
 
 COLS:list[str] = ["A", "B", "C", "D", "E"]
 
-# Sample pallets: (pallet_number, barcode, item_name, quantity, location).
-SAMPLE_PALLETS:list[tuple[str, str, str, int, str]] = [
-    ("P-1001", "BAR-1001", "Widget", 50, "B2"),
-    ("P-1002", "BAR-1002", "Gadget", 30, "C3"),
-    ("P-1003", "BAR-1003", "Bolt", 200, "D1"),
-    ("P-1004", "BAR-1004", "Gear", 15, "E4"),
+# Sample pallets: (barcode, item_name, quantity, location). Pallet numbers are generated.
+SAMPLE_PALLETS:list[tuple[str, str, int, str]] = [
+    ("BAR-1001", "Widget", 50, "B2"),
+    ("BAR-1002", "Gadget", 30, "C3"),
+    ("BAR-1003", "Bolt", 200, "D1"),
+    ("BAR-1004", "Gear", 15, "E4"),
 ]
 
 # Sample occupied counts for the 6 days before today (oldest to newest).
@@ -102,12 +103,13 @@ class Command(BaseCommand):
 
     def seed_sample_pallets(self)->None:
         created:int = 0
-        for pallet_number, barcode, item_name, quantity, grid_id in SAMPLE_PALLETS:
-            if Pallet.objects.filter(pallet_number=pallet_number).exists():
+        for barcode, item_name, quantity, grid_id in SAMPLE_PALLETS:
+            if Pallet.objects.filter(barcode=barcode).exists():
                 continue
             location:Location|None = Location.objects.filter(grid_id=grid_id).first()
             if location is None or hasattr(location, "pallet"):
                 continue
+            pallet_number:str = generate_pallet_number()
             Pallet.objects.create(
                 pallet_number=pallet_number,
                 barcode=barcode,

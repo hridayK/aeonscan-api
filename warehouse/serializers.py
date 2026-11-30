@@ -38,3 +38,26 @@ class LocationSerializer(serializers.ModelSerializer):
 
     def get_is_occupied(self, obj:Location)->bool:
         return obj.is_occupied
+
+
+class LoadPalletSerializer(serializers.Serializer):
+    pallet_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    barcode = serializers.CharField(max_length=100)
+    item_name = serializers.CharField(max_length=200)
+    quantity = serializers.IntegerField(min_value=1)
+    destination_grid_id = serializers.CharField(max_length=2)
+
+    def validate_pallet_number(self, value:str)->str:
+        if value and Pallet.objects.filter(pallet_number=value).exists():
+            raise serializers.ValidationError("A pallet with this number already exists.")
+        return value
+
+    def validate_barcode(self, value:str)->str:
+        if Pallet.objects.filter(barcode=value).exists():
+            raise serializers.ValidationError("A pallet with this barcode already exists.")
+        return value
+
+    def validate_destination_grid_id(self, value:str)->str:
+        if value == "A1":
+            raise serializers.ValidationError("A1 is the transfer point and cannot be a destination.")
+        return value

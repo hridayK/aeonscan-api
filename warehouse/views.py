@@ -1,10 +1,21 @@
+from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
-from rest_framework import generics
+from rest_framework import generics, status
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from warehouse.models import Location
-from warehouse.serializers import CustomTokenObtainPairSerializer, LocationSerializer
+from warehouse.models import Location, Pallet, PalletEvent
+from warehouse.permissions import IsAdminOrTechnician
+from warehouse.serializers import (
+    CustomTokenObtainPairSerializer,
+    LoadPalletSerializer,
+    LocationSerializer,
+    PalletSerializer,
+)
+from warehouse.services import generate_pallet_number, update_today_history
 
 
 def health(request:HttpRequest)->JsonResponse:
@@ -25,3 +36,57 @@ class LocationListView(generics.ListAPIView):
 
     def get_queryset(self)->QuerySet[Location]:
         return Location.objects.select_related("pallet").order_by("row", "col")
+
+
+class LoadPalletView(APIView):
+    """Load a pallet into a free storage location."""
+
+    permission_classes = [IsAdminOrTechnician]
+
+    def post(self, request:Request)->Response:
+        serializer = LoadPalletSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        destination:str = data["destination_grid_id"]
+
+        try:
+            with transaction.atomic():
+                location = (
+                    Location.objects.select_for_update()
+                    .filter(grid_id=destination, is_transfer_point=False)
+                    .first()
+                )
+                if location is None:
+                    return Response(
+                        {"detail": "Invalid destination."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if hasattr(location, "pallet"):
+                    return Response(
+                        {"detail": "Location is already occupied."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                provided:str = (data.get("pallet_number") or "").strip()
+                pallet_number:str = provided if provided else generate_pallet_number()
+                pallet = Pallet.objects.create(
+                    pallet_number=pallet_number,
+                    barcode=data["barcode"],
+                    item_name=data["item_name"],
+                    quantity=data["quantity"],
+                    location=location,
+                    loaded_by=request.user,
+                )
+                PalletEvent.objects.create(
+                    action=PalletEvent.Action.LOADED,
+                    pallet_number=pallet.pallet_number,
+                    location_grid_id=location.grid_id,
+                    performed_by=request.user,
+                )
+                update_today_history()
+        except IntegrityError:
+            return Response(
+                {"detail": "Location was taken by another user."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        return Response(PalletSerializer(pallet).data, status=status.HTTP_201_CREATED)
