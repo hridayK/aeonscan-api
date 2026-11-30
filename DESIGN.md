@@ -54,8 +54,9 @@ History:
 
 | Endpoint | Method | Role | Body -> Response |
 | --- | --- | --- | --- |
-| /api/auth/login/ | POST | Any | username, password -> access and refresh tokens |
-| /api/auth/refresh/ | POST | Any | refresh -> new access token |
+| /api/auth/login/ | POST | Any | username, password -> access token in JSON + refresh token in HttpOnly cookie |
+| /api/auth/refresh/ | POST | Any | refresh cookie -> rotated access token (old refresh is blacklisted) |
+| /api/auth/logout/ | POST | Any | blacklists the refresh cookie and clears it |
 | /api/locations/ | GET | Any (auth) | 25 locations with nested pallet and reservation state |
 | /api/locations/{grid_id}/reserve/ | POST | Tech/Admin | hold a storage cell for 60s -> 200, or 409 if held by another user |
 | /api/locations/{grid_id}/release/ | POST | Tech/Admin | release the caller's lease early -> 200 |
@@ -63,6 +64,7 @@ History:
 | /api/pallets/unload/ | POST | Tech/Admin | location_grid_id -> 200 |
 | /api/shuttle/ | GET | Any (auth) | id, status, battery_percentage |
 | /api/stats/ | GET | Auditor/Admin | current_occupied, current_free, capacity, history[7] |
+| /api/events/ | GET | Auditor/Admin | audit trail; filters: action, location (repeatable), search, user, date_from, date_to |
 | /api/users/ | GET/POST | Admin | list or create users |
 | /api/users/{id}/ | PATCH | Admin | set role, reset password |
 | /api/users/{id}/deactivate/ | POST | Admin | remove access |
@@ -70,8 +72,11 @@ History:
 
 ## 5. Authentication and RBAC
 
-The system uses JWT access and refresh tokens.
-The access token contains the role and the user_id.
+The system uses JWT access tokens and rotating refresh tokens stored in an
+HttpOnly cookie. The access token contains the role, username and user_id.
+Permissions read the live role from the database, so a role change takes effect
+immediately on the API; the frontend's cached role claim can stay stale until
+the access token expires.
 
 The permission classes are:
 
@@ -108,13 +113,14 @@ Unload:
 
 Double-book (load):
 
-- Use transaction.atomic() and select_for_update().
-- On SQLite, catch IntegrityError.
+- Use transaction.atomic() and select_for_update() (a real row lock on relational DBs, a no-op on SQLite).
+- The OneToOne UNIQUE constraint on Pallet.location is the backstop; catch IntegrityError and OperationalError (SQLite write lock) as 409.
+- A per-cell in-process lock serializes reservations against loads/unloads in a single worker.
 
 Ghost unload:
 
 - Use filter().first() inside a transaction.
-- If the pallet is gone, raise ValidationError("Location is already empty").
+- If the pallet is gone, return 400 "Location is already empty".
 
 Grid selection lease (in-memory):
 
@@ -147,6 +153,8 @@ The API reads these environment variables:
 - EVAL_ADMIN_USERNAME, EVAL_ADMIN_PASSWORD
 - EVAL_AUDITOR_USERNAME, EVAL_AUDITOR_PASSWORD
 - EVAL_TECHNICIAN_USERNAME, EVAL_TECHNICIAN_PASSWORD
+- WAREHOUSE_RESERVATION_TTL (default 60)
+- AUTH_COOKIE_SECURE, AUTH_COOKIE_SAMESITE
 
 The demo accounts are:
 
@@ -160,7 +168,7 @@ The repository does not contain real passwords.
 
 Conventions:
 
-- manage.py migrate --noinput must work.
+- manage.py migrate --noinput must work. evaluation.json runs it before seed_demo.
 - runserver 127.0.0.1:<port> --noreload must work.
 - evaluation.json has setup_commands and ready_path.
 - /health/ returns 200 without authentication.
@@ -174,15 +182,19 @@ Conventions:
 
 ## 11. Testing
 
-- Use Playwright for end-to-end tests.
-- The command is npm test.
-- Use Chromium.
-- Use a JSON reporter.
-- Read EVAL_* and API_BASE_URL.
+Backend:
+
+- `python manage.py test warehouse` covers reservations, validation, number generation and derived capacity.
 - Do not embed credentials.
+
+Frontend (separate repository):
+
+- Use Playwright for end-to-end tests (`npm test`, Chromium, JSON reporter).
+- Read EVAL_* and API_BASE_URL; do not embed credentials.
 
 ## 12. Trade-offs and deferred work
 
 - History uses a daily snapshot and sample data.
 - Shuttle status is read-only.
 - No movement animation. No hardware.
+- Grid reservations live in the local-memory cache (single process); multi-worker hosting needs CACHES switched to Redis/Memcached.

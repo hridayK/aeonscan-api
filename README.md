@@ -56,6 +56,8 @@ Backend for the Warehouse Management System (WMS).
 | EVAL_AUDITOR_USERNAME / EVAL_AUDITOR_PASSWORD | Auditor demo account |
 | EVAL_TECHNICIAN_USERNAME / EVAL_TECHNICIAN_PASSWORD | Technician demo account |
 | WAREHOUSE_RESERVATION_TTL | Grid reservation lifetime in seconds (default: 60) |
+| AUTH_COOKIE_SECURE | Send the refresh cookie over HTTPS only (default: on when DEBUG is off) |
+| AUTH_COOKIE_SAMESITE | Refresh cookie SameSite value (default: Lax) |
 
 Copy `.env.example` to `.env` for local testing. Use placeholder values only.
 
@@ -92,7 +94,15 @@ Redis/Memcached — no application code changes needed.
 
 `GET /health/` returns 200 without authentication.
 
+## Authentication
+
+`POST /api/auth/login/` returns the access token in JSON and sets the refresh
+token as an HttpOnly cookie. `POST /api/auth/refresh/` rotates it and
+blacklists the old token; `POST /api/auth/logout/` clears the cookie.
+
 ## Evaluation
 
-- `evaluation.json` sets the environment, the seed command, and the ready path.
+- `evaluation.json` sets the environment, runs `migrate --noinput` then `seed_demo`, and defines the ready path.
+- Placeholder `EVAL_*` credentials are supplied there so the demo accounts are created.
 - The readiness path is `/health/`.
+- Run the backend tests with `python manage.py test warehouse`.
