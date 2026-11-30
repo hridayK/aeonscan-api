@@ -5,6 +5,7 @@ from warehouse.views import (
     LoadPalletView,
     LocationListView,
     LoginView,
+    PalletEventListView,
     ShuttleStatusView,
     StatsView,
     UnloadPalletView,
@@ -18,4 +19,5 @@ urlpatterns = [
     path("pallets/unload/", UnloadPalletView.as_view(), name="unload"),
     path("shuttle/", ShuttleStatusView.as_view(), name="shuttle"),
     path("stats/", StatsView.as_view(), name="stats"),
+    path("events/", PalletEventListView.as_view(), name="events"),
 ]

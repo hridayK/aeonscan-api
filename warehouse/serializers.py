@@ -2,7 +2,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from warehouse.models import Location, Pallet, Shuttle, User
+from warehouse.models import Location, Pallet, PalletEvent, Shuttle, User
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -73,3 +73,23 @@ class ShuttleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Shuttle
         fields = ["id", "status", "battery_percentage"]
+
+
+class PalletEventSerializer(serializers.ModelSerializer):
+    """Expose one audit-trail entry for the dashboard."""
+
+    performed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PalletEvent
+        fields = [
+            "id",
+            "action",
+            "pallet_number",
+            "location_grid_id",
+            "performed_by",
+            "timestamp",
+        ]
+
+    def get_performed_by(self, obj:PalletEvent)->str|None:
+        return obj.performed_by.username if obj.performed_by else None

@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from rest_framework import generics, status
@@ -17,6 +17,7 @@ from warehouse.serializers import (
     CustomTokenObtainPairSerializer,
     LoadPalletSerializer,
     LocationSerializer,
+    PalletEventSerializer,
     PalletSerializer,
     ShuttleSerializer,
     UnloadPalletSerializer,
@@ -191,3 +192,30 @@ class StatsView(APIView):
                 "history": history,
             }
         )
+
+
+class PalletEventListView(generics.ListAPIView):
+    """Return the load/unload audit trail, newest first, with optional filters."""
+
+    permission_classes = [IsAdminOrAuditor]
+    serializer_class = PalletEventSerializer
+
+    def get_queryset(self)->QuerySet[PalletEvent]:
+        queryset = (
+            PalletEvent.objects.select_related("performed_by").order_by("-timestamp")
+        )
+        action:str = (self.request.query_params.get("action") or "").strip().upper()
+        location:str = (self.request.query_params.get("location") or "").strip().upper()
+        search:str = (self.request.query_params.get("search") or "").strip()
+
+        if action:
+            queryset = queryset.filter(action=action)
+        if location:
+            queryset = queryset.filter(location_grid_id=location)
+        if search:
+            queryset = queryset.filter(
+                Q(pallet_number__icontains=search)
+                | Q(performed_by__username__icontains=search)
+            )
+
+        return queryset
