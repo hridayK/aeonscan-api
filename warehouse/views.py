@@ -14,6 +14,7 @@ from warehouse.serializers import (
     LoadPalletSerializer,
     LocationSerializer,
     PalletSerializer,
+    UnloadPalletSerializer,
 )
 from warehouse.services import generate_pallet_number, update_today_history
 
@@ -90,3 +91,43 @@ class LoadPalletView(APIView):
             )
 
         return Response(PalletSerializer(pallet).data, status=status.HTTP_201_CREATED)
+
+
+class UnloadPalletView(APIView):
+    """Unload a pallet and free its storage location."""
+
+    permission_classes = [IsAdminOrTechnician]
+
+    def post(self, request:Request)->Response:
+        serializer = UnloadPalletSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grid_id:str = serializer.validated_data["location_grid_id"]
+
+        with transaction.atomic():
+            location = (
+                Location.objects.select_for_update()
+                .filter(grid_id=grid_id, is_transfer_point=False)
+                .first()
+            )
+            if location is None:
+                return Response(
+                    {"detail": "Invalid location."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            pallet = Pallet.objects.filter(location=location).first()
+            if pallet is None:
+                return Response(
+                    {"detail": "Location is already empty."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            pallet_number:str = pallet.pallet_number
+            pallet.delete()
+            PalletEvent.objects.create(
+                action=PalletEvent.Action.UNLOADED,
+                pallet_number=pallet_number,
+                location_grid_id=grid_id,
+                performed_by=request.user,
+            )
+            update_today_history()
+
+        return Response({"detail": "Pallet unloaded."}, status=status.HTTP_200_OK)

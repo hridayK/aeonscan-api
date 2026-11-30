@@ -61,3 +61,7 @@ class LoadPalletSerializer(serializers.Serializer):
         if value == "A1":
             raise serializers.ValidationError("A1 is the transfer point and cannot be a destination.")
         return value
+
+
+class UnloadPalletSerializer(serializers.Serializer):
+    location_grid_id = serializers.CharField(max_length=2)
