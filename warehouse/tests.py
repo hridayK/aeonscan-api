@@ -1,8 +1,10 @@
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from warehouse.models import Location, User
+from warehouse.models import Location, Pallet, User
 from warehouse.reservations import clear_all, get as get_reservation, reserve
+from warehouse.services import generate_pallet_number
 
 
 class ReservationTests(TestCase):
@@ -18,6 +20,9 @@ class ReservationTests(TestCase):
         )
         cls.auditor = User.objects.create_user(
             username="auditor", password="pw", role=User.Role.AUDITOR
+        )
+        cls.admin = User.objects.create_user(
+            username="admin", password="pw", role=User.Role.ADMIN
         )
         for row in range(1, 6):
             for col in "ABCDE":
@@ -99,3 +104,85 @@ class ReservationTests(TestCase):
 
     def test_transfer_point_cannot_be_reserved(self):
         self.assertEqual(self._reserve(self.tech_a, "A1").status_code, 400)
+
+
+class CoreBehaviourTests(TestCase):
+    """Regressions for validation, number generation and derived capacity."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tech = User.objects.create_user(
+            username="tech", password="pw", role=User.Role.TECHNICIAN
+        )
+        cls.auditor = User.objects.create_user(
+            username="auditor", password="pw", role=User.Role.AUDITOR
+        )
+        cls.admin = User.objects.create_user(
+            username="admin", password="pw", role=User.Role.ADMIN
+        )
+        for row in range(1, 6):
+            for col in "ABCDE":
+                grid_id = f"{col}{row}"
+                Location.objects.get_or_create(
+                    grid_id=grid_id,
+                    defaults={
+                        "row": row,
+                        "col": col,
+                        "is_transfer_point": grid_id == "A1",
+                    },
+                )
+
+    def setUp(self):
+        clear_all()
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.tech)
+
+    def _payload(self, **overrides):
+        payload = {
+            "pallet_number": "PN-1",
+            "barcode": "BAR-1",
+            "item_name": "Widget",
+            "quantity": 1,
+            "destination_grid_id": "B2",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_custom_number_with_same_suffix_does_not_break_generation(self):
+        suffix = timezone.localdate().strftime("%Y-%m-%d")
+        Pallet.objects.create(
+            pallet_number=f"CUSTOM-{suffix}",
+            barcode="BAR-CUSTOM",
+            item_name="Widget",
+            quantity=1,
+            location=Location.objects.get(grid_id="C2"),
+        )
+        self.assertEqual(generate_pallet_number(), f"A-0001-{suffix}")
+
+    def test_pallet_number_and_barcode_are_normalized(self):
+        response = self.client.post(
+            "/api/pallets/load/",
+            self._payload(pallet_number="  PN-1  ", barcode="  BAR-1  "),
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["pallet_number"], "PN-1")
+        self.assertEqual(Pallet.objects.get().barcode, "BAR-1")
+
+    def test_invalid_destination_is_rejected_by_serializer(self):
+        response = self.client.post(
+            "/api/pallets/load/", self._payload(destination_grid_id="Z9")
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_capacity_comes_from_location_rows(self):
+        Location.objects.filter(grid_id__in=["E4", "E5"]).delete()
+        self.client.force_authenticate(user=self.auditor)
+        response = self.client.get("/api/stats/")
+        self.assertEqual(response.data["capacity"], 22)
+
+    def test_admin_patch_validates_password(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            f"/api/users/{self.tech.id}/", {"password": "x"}
+        )
+        self.assertEqual(response.status_code, 400)
