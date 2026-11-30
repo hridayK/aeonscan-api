@@ -50,7 +50,7 @@ def generate_pallet_number() -> str:
     max_num: int = 0
     for pallet_number in existing:
         # Custom numbers may end with the same suffix but not follow the
-        # generated format â€” ignore those instead of crashing on int().
+        # generated format — ignore those instead of crashing on int().
         match = _GENERATED_NUMBER.fullmatch(pallet_number)
         if match is None or match.group(3) != date_str:
             continue
