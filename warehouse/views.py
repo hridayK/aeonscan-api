@@ -456,6 +456,13 @@ class UserDetailView(APIView):
                 )
             user.role = role
         if password:
+            try:
+                validate_password(password, user)
+            except DjangoValidationError as exc:
+                return Response(
+                    {"detail": "; ".join(exc.messages)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             user.set_password(password)
         user.save()
         return Response(UserSerializer(user).data)
