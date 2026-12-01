@@ -30,7 +30,7 @@ DJANGO_DEBUG=False
 DJANGO_ALLOWED_HOSTS=hridaykeswani.pythonanywhere.com
 
 # FRONTEND origin(s). Add your hosted frontend URL here when you deploy it.
-CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://hridayk.github.io
 
 # Cross-site refresh cookie.
 AUTH_COOKIE_SECURE=True
@@ -102,6 +102,3 @@ npm run build
 - **Cookie**: `AUTH_COOKIE_SAMESITE=None` + `AUTH_COOKIE_SECURE=True` so the
   HttpOnly refresh cookie is sent cross-site over HTTPS.
 - SQLite lives on PythonAnywhere's persistent filesystem.
-- The backend also contains WhiteNoise + a SPA catch-all (`SPA_DIST_DIR`), which
-  are inert for API-only hosting and can be used later if the SPA is served
-  from the same origin.

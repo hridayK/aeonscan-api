@@ -64,7 +64,6 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
-    'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -193,14 +192,6 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
-
-# Serve the built SPA (React/Vite "dist" directory) when SPA_DIST_DIR points
-# at it. WhiteNoise serves /assets/* and index.html; the catch-all URL in
-# config/urls.py serves index.html for client-side routes.
-SPA_DIST_DIR = os.environ.get("SPA_DIST_DIR", "")
-if SPA_DIST_DIR:
-    WHITENOISE_ROOT = SPA_DIST_DIR
-    WHITENOISE_INDEX_FILE = True
 
 
 # Email
